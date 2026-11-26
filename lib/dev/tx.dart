@@ -3988,6 +3988,9 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
   bool _isProcessingOrder = false;
 
   Timer? _liveUiTimer;
+  Timer? _healthTimer;
+  String _healthStatus = 'جاري فحص اتصال بيتي...';
+  bool _healthIsReady = false;
 
   @override
   void initState() {
@@ -3997,69 +4000,42 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
     orderRefreshCounter.addListener(_handleNotification);
     BalanceManager.balanceNotifier.addListener(_onBalanceChange);
 
-    // 🔥 المؤقت الحي: يحدث الشاشة ويفحص فك القفل وإطلاق الشعار والاهتزاز
-    _liveUiTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
+    // Countdown UI uses the server's current eligibility, not a local
+    // 120-second unlock alarm derived from the order creation time.
+    _liveUiTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted) setState(() {});
+    });
+    _refreshDriverHealth();
+    _healthTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      _refreshDriverHealth();
+    });
+  }
 
-      bool hasNewUnlock = false;
-
-      // فحص الطلبات إذا كان المندوب لديه طلبات نشطة أقل من الحد
-      if (widget.activeOrdersCount > 0 && widget.activeOrdersCount < 3) {
-        for (var order in _ordersList) {
-          final id = order['id'].toString();
-          final dateStr = order['date_created'];
-
-          // إذا لم يتم فك قفله سابقاً
-          if (!_unlockedOrderIds.contains(id)) {
-            if (dateStr != null && dateStr.isNotEmpty) {
-              final date = DateTime.tryParse(dateStr);
-              if (date != null) {
-                final diff = DateTime.now().difference(date);
-
-                // 120 ثانية = دقيقتين (وقت السماح)
-                if (diff.inSeconds >= 120) {
-                  _unlockedOrderIds.add(id); // تسجيله كطلب مفكوك
-                  hasNewUnlock = true;
-                }
-              }
-            }
-          }
-        }
-      }
-
-      // 🔥 إذا تم فك قفل طلب جديد في هذه الثانية، نطلق الاهتزاز والشعار
-      if (hasNewUnlock) {
-        // 1. الاهتزاز
-        Vibration.hasVibrator().then((hasVib) {
-          if (hasVib == true) Vibration.vibrate(duration: 500);
-        });
-
-        // 2. الشعار المنبثق العائم
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Row(
-              children: const [
-                Icon(Icons.lock_open, color: Colors.white),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    "تم فك القفل عن طلب! تستطيع دمجه الآن.",
-                    style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
-                  ),
-                ),
-              ],
-            ),
-            backgroundColor: Colors.green.shade700,
-            behavior: SnackBarBehavior.floating,
-            margin: const EdgeInsets.only(bottom: 20, left: 20, right: 20),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
-
-      // تحديث واجهة العداد التنازلي
-      setState(() {});
+  Future<void> _refreshDriverHealth() async {
+    final res = await ApiService.getDriverConnectionHealth(widget.authResult.token);
+    if (!mounted) return;
+    final status = res['status'] is Map ? res['status'] as Map : <String, dynamic>{};
+    final serverConnected = res['success'] == true;
+    final ready = serverConnected && status['eligible_by_basic_dispatch_rules'] == true;
+    String label;
+    if (!serverConnected) {
+      label = 'مشكلة في الاتصال بسيرفر بيتي';
+    } else if (status['account_active'] != true) {
+      label = 'حساب السائق غير مفعل';
+    } else if (status['online'] != true) {
+      label = 'السائق غير متصل حالياً';
+    } else if (status['wallet_positive'] != true) {
+      label = 'رصيد النقاط غير كافٍ';
+    } else if (status['fcm_token_registered'] != true) {
+      label = 'توكن إشعارات Firebase غير مسجل';
+    } else if (status['busy'] == true) {
+      label = 'السائق مشغول حالياً';
+    } else {
+      label = 'السيرفر متصل وأهلية الاستقبال الأساسية سليمة';
+    }
+    setState(() {
+      _healthStatus = label;
+      _healthIsReady = ready;
     });
   }
 
@@ -4070,6 +4046,7 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
   @override
   void dispose() {
     _liveUiTimer?.cancel();
+    _healthTimer?.cancel();
     orderRefreshCounter.removeListener(_handleNotification);
     BalanceManager.balanceNotifier.removeListener(_onBalanceChange);
     super.dispose();
@@ -4217,6 +4194,27 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
 
     return Column(
       children: [
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: _healthIsReady ? Colors.green.shade50 : Colors.orange.shade50,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(children: [
+            Icon(_healthIsReady ? Icons.check_circle : Icons.wifi_off,
+                color: _healthIsReady ? Colors.green : Colors.deepOrange, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text(_healthStatus,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+            IconButton(
+              tooltip: 'إعادة فحص الاتصال',
+              onPressed: _refreshDriverHealth,
+              icon: const Icon(Icons.refresh, size: 19),
+            ),
+          ]),
+        ),
         if (widget.activeOrdersCount > 0 && widget.activeOrdersCount < 3)
           Container(
             width: double.infinity,
@@ -4556,82 +4554,79 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
     if (_isProcessingOrder) return;
     if (BalanceManager.current < _costInPoints) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('⚠️ رصيدك غير كافٍ'), backgroundColor: Colors.red)
-      );
+        const SnackBar(content: Text('⚠️ رصيدك غير كافٍ'), backgroundColor: Colors.red));
       return;
     }
 
+    // BEYTEI_FAST_ACCEPT_V1: wallet is authoritative on Laravel; no local
+    // optimistic debit/refund when a network timeout has an unknown result.
     setState(() => _isProcessingOrder = true);
-
     try {
-      // 1. خصم تفاؤلي
-      final deducted = await BalanceManager.deductOptimistic(_costInPoints);
-      if (!deducted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('❌ فشل الخصم - الرصيد غير كافٍ'), backgroundColor: Colors.red)
-        );
-        setState(() => _isProcessingOrder = false);
-        return;
+      final res = await ApiService.acceptDeliveryV3(
+          widget.authResult.token, id, fee: _costInPoints);
+
+      Map<String, dynamic>? acceptedOrder;
+      if (res['success'] == true && res['delivery_order'] is Map) {
+        acceptedOrder = Map<String, dynamic>.from(res['delivery_order']);
+      } else if (res['code'] == 'NETWORK_UNCERTAIN') {
+        // A lost HTTP response does not mean that Laravel rejected the order.
+        final active = await ApiService.getMyActiveDeliveriesList(widget.authResult.token);
+        for (final raw in active) {
+          if (raw is Map && raw['id']?.toString() == id) {
+            acceptedOrder = Map<String, dynamic>.from(raw);
+            break;
+          }
+        }
+        if (acceptedOrder == null) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('تعذر تأكيد القبول بسبب الاتصال. حدّث الطلبات النشطة قبل المحاولة مجدداً.'),
+                backgroundColor: Colors.orange),
+            );
+            await _loadDataSafe(isSilent: true);
+          }
+          return;
+        }
       }
 
-      // 2. إظهار رسالة جاري المعالجة
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('⏳ جاري معالجة الطلب مع السيرفر...'), backgroundColor: Colors.blue)
-      );
-
-      // 3. إرسال الطلب للسيرفر
-      final res = await ApiService.acceptDeliveryV3(widget.authResult.token, id, fee: _costInPoints);
-
-      // 4. التحقق من النتيجة
-      if (res['success'] == true) {
-        final acceptedSnapshot = _ordersList.where((o) => o['id'].toString() == id).isNotEmpty
-            ? Map<String, dynamic>.from(_ordersList.firstWhere((o) => o['id'].toString() == id))
+      if (acceptedOrder != null) {
+        final acceptedSnapshot = _ordersList.any((o) => o['id'].toString() == id)
+            ? Map<String, dynamic>.from(
+                _ordersList.firstWhere((o) => o['id'].toString() == id))
             : <String, dynamic>{};
+        if (!mounted) return;
         setState(() {
           _ordersList.removeWhere((o) => o['id'].toString() == id);
           _newOrderIds.remove(id);
         });
-
-        final newBalance = res['current_balance'] ?? BalanceManager.current;
-        BalanceManager.setCurrent(newBalance);
-
+        final newBalance = res['current_balance'];
+        if (newBalance is num) BalanceManager.setCurrent(newBalance.toInt());
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('✅ تم القبول بنجاح! جاري التوصيل...'), backgroundColor: Colors.green)
-        );
+          const SnackBar(content: Text('✅ تم قبول الطلب بنجاح'),
+              backgroundColor: Colors.green));
+        widget.onDeliveryAccepted(
+          BeyteiDeliveryItemDetailsV6.preserveDetails(
+            acceptedOrder, acceptedSnapshot));
+        return;
+      }
 
-        if (mounted && res['delivery_order'] != null) {
-          widget.onDeliveryAccepted(BeyteiDeliveryItemDetailsV6.preserveDetails(
-              res['delivery_order'], acceptedSnapshot));
-        }
-      } else {
-        BalanceManager.refund(_costInPoints);
-
-        final errorMsg = res['message'] ?? 'فشل في قبول الطلب';
-        final errorDetails = res['errors'] ?? 'لا توجد تفاصيل';
-
-        print("❌ [UI DEBUG] سبب الفشل من السيرفر: $errorMsg");
-        print("❌ [UI DEBUG] تفاصيل الأخطاء: $errorDetails");
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('❌ $errorMsg'),
-            backgroundColor: Colors.red,
-            duration: const Duration(seconds: 4),
-          ),
-        );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text((res['message'] ?? 'تعذر قبول الطلب').toString()),
+          backgroundColor: Colors.red,
+          duration: const Duration(seconds: 4),
+        ));
+        await _loadDataSafe(isSilent: true);
       }
     } catch (e) {
-      BalanceManager.refund(_costInPoints);
-      print("❌ [UI DEBUG] استثناء (Exception) أثناء القبول: $e");
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('❌ خطأ في الشبكة: ${e.toString()}'),
-            backgroundColor: Colors.red
-        ),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر التأكد من القبول. يرجى تحديث الطلبات النشطة.'),
+              backgroundColor: Colors.orange));
+      }
     } finally {
-      setState(() => _isProcessingOrder = false);
+      if (mounted) setState(() => _isProcessingOrder = false);
     }
   }
 
