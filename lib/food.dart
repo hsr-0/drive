@@ -1555,7 +1555,8 @@ class RestaurantNotificationService {
     FirebaseMessaging.onMessage.listen((message) async {
       if (!['new_order', 'manager_courier_status', 'status_update', 'driver_prepare_order'].contains(message.data['type'])) return;
       final id = int.tryParse('${message.data['order_id']}') ?? 0;
-      if (message.data['type'] == 'driver_prepare_order') {
+      if (message.data['type'] == 'driver_prepare_order' ||
+          message.data['notice_kind'] == 'driver_prepare_order') {
         _startPrepareAlarm(id);
       }
       try {
@@ -3539,7 +3540,8 @@ class _RestaurantDashboardScreenState extends State<RestaurantDashboardScreen> w
     super.initState();
     _orderMessageSub=FirebaseMessaging.onMessage.listen((message){
       final type=message.data['type']?.toString() ?? '';
-      if((type=='new_order' || type=='driver_prepare_order') && mounted){
+      if((type=='new_order' || type=='driver_prepare_order' ||
+          message.data['notice_kind']=='driver_prepare_order') && mounted){
         final token=Provider.of<AuthProvider>(context,listen:false).token;
         if(token!=null)Provider.of<DashboardProvider>(context,listen:false).triggerSmartRefresh(token);
       }
