@@ -3989,6 +3989,8 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
 
   Timer? _liveUiTimer;
   Timer? _healthTimer;
+  Timer? _offerSyncTimer;
+  bool _offerSyncInProgress = false;
   String _healthStatus = 'جاري فحص اتصال بيتي...';
   bool _healthIsReady = false;
 
@@ -4008,6 +4010,17 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
     _refreshDriverHealth();
     _healthTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       _refreshDriverHealth();
+    });
+    // Missed-push fallback ONLY while this offers screen is mounted.
+    // Keep 25-second server assignment unchanged; do not poll per second.
+    _offerSyncTimer = Timer.periodic(const Duration(seconds: 6), (_) async {
+      if (!mounted || _isProcessingOrder || _offerSyncInProgress) return;
+      _offerSyncInProgress = true;
+      try {
+        await _loadDataSafe(isSilent: true);
+      } finally {
+        _offerSyncInProgress = false;
+      }
     });
   }
 
@@ -4049,6 +4062,7 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
   void dispose() {
     _liveUiTimer?.cancel();
     _healthTimer?.cancel();
+    _offerSyncTimer?.cancel();
     orderRefreshCounter.removeListener(_handleNotification);
     BalanceManager.balanceNotifier.removeListener(_onBalanceChange);
     super.dispose();
