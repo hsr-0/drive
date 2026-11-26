@@ -4030,6 +4030,8 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
       label = 'توكن إشعارات Firebase غير مسجل';
     } else if (status['busy'] == true) {
       label = 'السائق مشغول حالياً';
+    } else if (status['batch_accept_allowed'] == false) {
+      label = (status['batch_reason'] ?? 'استقبال الطلبات المزدوجة غير متاح حالياً').toString();
     } else {
       label = 'السيرفر متصل وأهلية الاستقبال الأساسية سليمة';
     }
