@@ -4666,6 +4666,7 @@ class DriverCurrentDeliveryScreen extends StatefulWidget {
 class _DriverCurrentDeliveryScreenState extends State<DriverCurrentDeliveryScreen> {
   late Map<String, dynamic> _currentDelivery;
   bool _isLoading = false;
+  bool _isSendingNotice = false;
   StreamSubscription<geolocator.Position>? _positionStream;
   String _distanceToTargetString = "جاري الحساب...";
   int _callAttempts = 0;
@@ -5495,8 +5496,34 @@ class _DriverCurrentDeliveryScreenState extends State<DriverCurrentDeliveryScree
     return const SizedBox.shrink();
   }
 
+  // Notices are optional and handled by the server. A queued response is
+  // NOT proof that WordPress or a phone has received the notification.
+  Future<void> _sendDeliveryNotice(String kind) async {
+    if (_isSendingNotice || _isLoading) return;
+    final orderId = _currentDelivery['id']?.toString() ?? '';
+    if (orderId.isEmpty) return;
+    setState(() => _isSendingNotice = true);
+    try {
+      final result = await ApiService.sendDeliveryNotice(
+          widget.authResult.token, orderId, kind);
+      if (!mounted) return;
+      final ok = result['success'] == true;
+      final message = (result['message'] ??
+          (ok ? 'تم تسجيل التنبيه للإرسال' : 'تعذر تسجيل التنبيه')).toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: ok ? Colors.green : Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSendingNotice = false);
+    }
+  }
+
   Widget _buildActionButton() {
     final status = _currentDelivery['order_status'];
+    final isRestaurant = _currentDelivery['source_type']?.toString() == 'restaurant';
     final buttonStyle = ElevatedButton.styleFrom(
       padding: const EdgeInsets.symmetric(vertical: 18),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -5530,6 +5557,23 @@ class _DriverCurrentDeliveryScreenState extends State<DriverCurrentDeliveryScree
                 ),
               ),
             ),
+            if (isRestaurant) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: (_isLoading || _isSendingNotice)
+                      ? null : () => _sendDeliveryNotice('restaurant_prepare'),
+                  icon: const Icon(Icons.notifications_active, size: 20),
+                  label: const Text('بلّغ المطعم: جهّز الطلب'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    foregroundColor: Colors.deepOrange,
+                    side: const BorderSide(color: Colors.deepOrange),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             if (_canTransfer)
               SizedBox(
@@ -5557,21 +5601,47 @@ class _DriverCurrentDeliveryScreenState extends State<DriverCurrentDeliveryScree
         );
 
       case 'at_store':
-        return SizedBox(
-          width: double.infinity,
-          child: ElevatedButton.icon(
-            icon: const Icon(Icons.delivery_dining, size: 28),
-            label: const Text('استلمت الطلب (الذهاب للزبون)'),
-            onPressed: _isLoading ? null : () => _updateStatus('picked_up'),
-            style: buttonStyle.copyWith(
-              backgroundColor: const WidgetStatePropertyAll(Colors.orange),
-              foregroundColor: const WidgetStatePropertyAll(Colors.white),
+        return Column(children: [
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              icon: const Icon(Icons.delivery_dining, size: 28),
+              label: const Text('استلمت الطلب (الذهاب للزبون)'),
+              onPressed: _isLoading ? null : () => _updateStatus('picked_up'),
+              style: buttonStyle.copyWith(
+                backgroundColor: const WidgetStatePropertyAll(Colors.orange),
+                foregroundColor: const WidgetStatePropertyAll(Colors.white),
+              ),
             ),
           ),
-        );
+          if (isRestaurant) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: (_isLoading || _isSendingNotice)
+                    ? null : () => _sendDeliveryNotice('restaurant_prepare'),
+                icon: const Icon(Icons.notifications_active, size: 20),
+                label: const Text('بلّغ المطعم: جهّز الطلب'),
+              ),
+            ),
+          ],
+        ]);
       case 'picked_up':
         return Column(
           children: [
+            if (isRestaurant) ...[
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: (_isLoading || _isSendingNotice)
+                      ? null : () => _sendDeliveryNotice('customer_near'),
+                  icon: const Icon(Icons.near_me, size: 20),
+                  label: const Text('أنا قريب من الزبون'),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
