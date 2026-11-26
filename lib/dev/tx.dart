@@ -2062,6 +2062,42 @@ class ApiService {
     }
   }
 
+  // BEYTEI_DRIVER_NOTICES_V1: additive endpoints; old app versions remain compatible.
+  static Future<Map<String, dynamic>> sendDeliveryNotice(
+      String token, String orderId, String kind) async {
+    try {
+      final endpoint = kind == 'restaurant_prepare'
+          ? 'notify-restaurant-prepare'
+          : 'notify-customer-near';
+      final response = await http.post(
+        Uri.parse('$baseUrl/taxi/v3/delivery/$endpoint'),
+        headers: _secureHeaders(token),
+        body: json.encode({'order_id': orderId}),
+      ).timeout(const Duration(seconds: 12));
+      final decoded = json.decode(response.body);
+      return decoded is Map<String, dynamic>
+          ? decoded
+          : {'success': false, 'message': 'رد غير صالح من السيرفر'};
+    } catch (e) {
+      return {'success': false, 'message': 'تعذر الاتصال بالسيرفر لإرسال التنبيه'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> getDriverConnectionHealth(String token) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/taxi/v3/driver/connection-health'),
+        headers: _secureNoCacheHeaders(token),
+      ).timeout(const Duration(seconds: 7));
+      final decoded = json.decode(response.body);
+      return decoded is Map<String, dynamic>
+          ? decoded
+          : {'success': false, 'message': 'رد غير صالح من السيرفر'};
+    } catch (e) {
+      return {'success': false, 'message': 'تعذر الاتصال بسيرفر بيتي'};
+    }
+  }
+
   static Future<Map<String, dynamic>> acceptDeliveryV3(String t, String id, {int fee = 1}) async {
     try {
       final res = await http.post(
@@ -2080,7 +2116,11 @@ class ApiService {
       return decodedBody;
     } catch (e) {
       print("❌ [API DEBUG] خطأ استثناء (Exception) في قبول الطلب: $e");
-      return {'success': false, 'message': 'فشل في الاتصال بالسيرفر: ${e.toString()}'};
+      return {
+        'success': false,
+        'code': 'NETWORK_UNCERTAIN',
+        'message': 'تعذر التأكد من نتيجة قبول الطلب بسبب الاتصال. جار التحقق من الطلبات النشطة.'
+      };
     }
   }
 
@@ -4035,28 +4075,10 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
     super.dispose();
   }
 
-  // حساب الثواني المتبقية لفك القفل
-  int _getRemainingLockSeconds(String? dateStr) {
-    if (widget.activeOrdersCount == 0) return 0;
-    if (dateStr == null || dateStr.isEmpty) return 0;
-
-    try {
-      final date = DateTime.tryParse(dateStr);
-      if (date == null) return 0;
-
-      final diff = DateTime.now().difference(date);
-      int passedSeconds = diff.inSeconds;
-
-      if (passedSeconds < 0) return 0;
-
-      int waitTime = 120; // دقيقتين
-      int remaining = waitTime - passedSeconds;
-
-      return remaining > 0 ? remaining : 0;
-    } catch (_) {
-      return 0;
-    }
-  }
+  // BEYTEI_BATCH_ACCEPT_V1: no locally invented 120-second lock.
+  // The Laravel batch policy decides whether the current offer is eligible.
+  // If rejected, the actual reason comes from the server API.
+  int _getRemainingLockSeconds(String? dateStr) => 0;
 
   Future<void> _handleNotification() async {
     print("🔄 [Auto-Refresh] إشعار وصل! جاري تحديث التطبيق فوراً...");
@@ -4066,8 +4088,7 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
       _isLoading = true;
     });
 
-    await Future.delayed(const Duration(milliseconds: 1200));
-
+    // No artificial 1.2-second pause: refresh available offers immediately.
     if (mounted) {
       await _loadDataSafe(isSilent: true);
       Vibration.hasVibrator().then((hasVib) {
