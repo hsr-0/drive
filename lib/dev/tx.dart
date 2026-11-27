@@ -407,7 +407,7 @@ class BeyteiDeliveryRealtimeSession {
 
   void _retryLater() {
     if (!_active || _reconnect?.isActive == true) return;
-    final seconds = [3, 6, 12, 24, 30][_attempts.clamp(0, 4)];
+    final seconds = [3, 6, 12, 24, 30][_attempts.clamp(0, 4).toInt()];
     _attempts++;
     _reconnect = Timer(Duration(seconds: seconds), _connect);
   }
@@ -1040,6 +1040,50 @@ class _DebugOverlayState extends State<DebugOverlay> {
 // =============================================================================
 class NotificationService {
   static final FlutterLocalNotificationsPlugin _localParams = FlutterLocalNotificationsPlugin();
+  static final Map<String, int> _recentOfferAlerts = <String, int>{};
+
+  // The same offer is published through WebSocket and Firebase. Play once.
+  // Driver 107's intentional 10-second reminders are still allowed.
+  static bool _reserveOfferSound(String orderId) {
+    if (orderId.isEmpty) return true;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _recentOfferAlerts.removeWhere((key, value) => now - value > 120000);
+    if (now - (_recentOfferAlerts[orderId] ?? 0) < 5000) return false;
+    _recentOfferAlerts[orderId] = now;
+    return true;
+  }
+
+  static Future<void> showRealtimeOffer(Map<String, dynamic> payload) async {
+    final orderId = (payload['order_id'] ?? '').toString();
+    if (!_reserveOfferSound(orderId)) return;
+    final name = (payload['pickup_location_name'] ?? 'المطعم').toString();
+    final fee = (payload['delivery_fee'] ?? '').toString();
+    try {
+      await _localParams.show(
+        orderId.hashCode, '🚗 طلب توصيل جديد من بيتي',
+        'مطعم: $name | الأجرة: $fee د.ع',
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            _channel.id, _channel.name,
+            channelDescription: _channel.description,
+            importance: Importance.max,
+            priority: Priority.high,
+            sound: const RawResourceAndroidNotificationSound('woo_sound'),
+            enableVibration: true,
+            playSound: true,
+          ),
+          iOS: const DarwinNotificationDetails(
+            presentAlert: true, presentSound: true,
+            sound: 'woo_sound.caf',
+          ),
+        ),
+      );
+      final supported = await Vibration.hasVibrator();
+      if (supported == true) Vibration.vibrate(duration: 400);
+    } catch (e) {
+      debugPrint('Beytei realtime sound unavailable: $e');
+    }
+  }
 
   static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'beytei_urgent_call',
@@ -1089,7 +1133,11 @@ class NotificationService {
       Map<String, dynamic> data = message.data;
       print("🔔 [NotificationService] Received: ${notification?.title} | Data: $data");
 
-      // إظهار الإشعار المحلي فوراً (لضمان سماع الصوت والاهتزاز)
+      final isOffer = data['type'] == 'new_delivery' ||
+          data['type'] == 'urgent_delivery';
+      final playAlert = !isOffer ||
+          _reserveOfferSound((data['order_id'] ?? '').toString());
+      // إظهار الإشعار المحلي فوراً مع منع تكرار صوت WebSocket وFCM
       String title = notification?.title ?? data['title'] ?? "🔔 تنبيه جديد!";
       String body = notification?.body ?? data['body'] ?? "يوجد تحديث في التطبيق.";
       // If (and only if) the server sends a note marker with the push,
@@ -1101,7 +1149,7 @@ class NotificationService {
       }
       int notifId = notification?.hashCode ?? DateTime.now().millisecond;
 
-      _localParams.show(
+      if (playAlert) _localParams.show(
         notifId,
         title,
         body,
@@ -1127,7 +1175,7 @@ class NotificationService {
       );
 
       // تشغيل الاهتزاز الفوري
-      Vibration.hasVibrator().then((hasVib) {
+      if (playAlert) Vibration.hasVibrator().then((hasVib) {
         if (hasVib == true) Vibration.vibrate(duration: 500);
       });
 
