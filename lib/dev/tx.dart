@@ -384,16 +384,23 @@ class BeyteiDeliveryRealtimeSession {
   bool _active = false, _connecting = false, _subscribed = false;
   int _attempts = 0;
   String _channel = '';
+  int _serverClockOffsetSeconds = 0;
+  Timer? _subscriptionTimeout;
 
   Future<void> start() async {
     _active = true;
     _reconnect?.cancel();
+    if (_connecting) {
+      _retryLater();
+      return;
+    }
     await _connect();
   }
 
   Future<void> suspend() async {
     _active = false;
     _reconnect?.cancel();
+    _subscriptionTimeout?.cancel();
     _subscribed = false;
     final current = _socket;
     _socket = null;
@@ -433,6 +440,11 @@ class BeyteiDeliveryRealtimeSession {
         throw const FormatException('Invalid realtime response');
       }
       final cfg = cfgRoot['realtime'] as Map;
+      final serverNow = DateTime.tryParse((cfgRoot['server_time'] ?? '').toString());
+      if (serverNow != null) {
+        _serverClockOffsetSeconds = serverNow
+            .difference(DateTime.now()).inSeconds;
+      }
       if (cfg['enabled'] != true) {
         connectionStatus.value = 'الاتصال اللحظي غير مفعّل؛ Firebase يعمل';
         return;
@@ -461,6 +473,12 @@ class BeyteiDeliveryRealtimeSession {
       }
       _socket = ws;
       ws.pingInterval = const Duration(seconds: 25);
+      _subscriptionTimeout?.cancel();
+      _subscriptionTimeout = Timer(const Duration(seconds: 12), () {
+        if (_active && identical(_socket, ws) && !_subscribed) {
+          unawaited(ws.close());
+        }
+      });
       ws.listen(
         (raw) {
           if (raw is String && _active && identical(_socket, ws)) {
@@ -484,6 +502,7 @@ class BeyteiDeliveryRealtimeSession {
   void _closed(WebSocket ws) {
     if (!identical(_socket, ws)) return;
     _socket = null;
+    _subscriptionTimeout?.cancel();
     _subscribed = false;
     if (_active) {
       connectionStatus.value = 'انقطع WebSocket؛ إعادة الاتصال تلقائياً';
@@ -556,6 +575,7 @@ class BeyteiDeliveryRealtimeSession {
     if (eventName == 'pusher_internal:subscription_succeeded' ||
         eventName == 'pusher:subscription_succeeded') {
       _subscribed = true;
+      _subscriptionTimeout?.cancel();
       _attempts = 0;
       connectionStatus.value = 'WebSocket متصل بقناة السائق';
       onEvent('beytei.sync', {});
@@ -563,12 +583,15 @@ class BeyteiDeliveryRealtimeSession {
     }
     if (eventName == 'pusher:error') {
       connectionStatus.value = 'خطأ بالقناة المباشرة؛ Firebase بديل';
+      unawaited(ws.close());
       return;
     }
     if (!_subscribed || !eventName.startsWith('beytei.')) return;
     if (eventName == 'beytei.offer.created') {
       final expiry = int.tryParse((data['expires_at'] ?? 0).toString()) ?? 0;
-      if (expiry <= DateTime.now().millisecondsSinceEpoch ~/ 1000) return;
+      final serverTime = (DateTime.now().millisecondsSinceEpoch ~/ 1000) +
+          _serverClockOffsetSeconds;
+      if (expiry <= serverTime) return;
       onEvent(eventName, data);
       _ack(data); // receipt acknowledged; not proof the alert was seen
     } else if (eventName == 'beytei.offer.expired' ||
@@ -3859,6 +3882,21 @@ class _MainDeliveryLayoutState extends State<MainDeliveryLayout> with WidgetsBin
         centerTitle: true,
         elevation: 0,
         actions: [
+          ValueListenableBuilder<String>(
+            valueListenable: BeyteiDeliveryRealtimeSession.connectionStatus,
+            builder: (context, state, _) => IconButton(
+              tooltip: state,
+              icon: Icon(state.startsWith('WebSocket متصل')
+                  ? Icons.wifi : Icons.wifi_off,
+                  color: state.startsWith('WebSocket متصل')
+                      ? Colors.green : Colors.orange),
+              onPressed: () {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(state), duration: const Duration(seconds: 4)),
+                );
+              },
+            ),
+          ),
           if (_idx == 0 && (_activeOrders.isEmpty || _isViewingAvailableWhileActive))
             IconButton(
               icon: _isRefreshingOrders
