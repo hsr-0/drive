@@ -413,7 +413,7 @@ class BeyteiDeliveryRealtimeSession {
   }
 
   Future<void> _connect() async {
-    if (!_active || _connecting || _subscribed) return;
+    if (!_active || _connecting || _subscribed || _socket != null) return;
     _connecting = true;
     connectionStatus.value = 'جاري الاتصال المباشر بسيرفر بيتي...';
     try {
@@ -3615,6 +3615,7 @@ class MainDeliveryLayout extends StatefulWidget {
 }
 
 class _MainDeliveryLayoutState extends State<MainDeliveryLayout> with WidgetsBindingObserver {
+  late final BeyteiDeliveryRealtimeSession _realtime;
   int _idx = 0;
   List<dynamic> _activeOrders = [];
   Timer? _locationTimer;
@@ -3635,6 +3636,14 @@ class _MainDeliveryLayoutState extends State<MainDeliveryLayout> with WidgetsBin
     super.initState();
     print("🔹 [MAIN-LAYOUT] initState: تهيئة الواجهة الرئيسية");
 
+    // Connected only while the Flutter app is in the foreground.
+    // The Firebase background/terminated path stays unchanged.
+    _realtime = BeyteiDeliveryRealtimeSession(
+      token: widget.authResult.token,
+      onEvent: _handleRealtimeDeliveryEvent,
+    );
+    unawaited(_realtime.start());
+
     // إضافة مراقب دورة حياة التطبيق
     WidgetsBinding.instance.addObserver(this);
 
@@ -3650,9 +3659,25 @@ class _MainDeliveryLayoutState extends State<MainDeliveryLayout> with WidgetsBin
   @override
   void dispose() {
     _locationTimer?.cancel();
+    unawaited(_realtime.stop());
     orderRefreshCounter.removeListener(_handleGlobalRefresh);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _handleRealtimeDeliveryEvent(
+      String eventName, Map<String, dynamic> payload) {
+    if (!mounted) return;
+    if (eventName == 'beytei.offer.created') {
+      // Immediate UI notice/sound; HTTP GET gets the authoritative offer.
+      unawaited(NotificationService.showRealtimeOffer(payload));
+      orderRefreshCounter.value++;
+    } else if (eventName == 'beytei.offer.expired' ||
+        eventName == 'beytei.order.accepted' ||
+        eventName == 'beytei.sync') {
+      orderRefreshCounter.value++;
+      unawaited(_chk());
+    }
   }
 
   // 🔥 التنبيه عند الدخول إذا كان السائق غير متصل
@@ -3692,9 +3717,14 @@ class _MainDeliveryLayoutState extends State<MainDeliveryLayout> with WidgetsBin
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_realtime.start());
       print("📱 [APP] عاد التطبيق للواجهة (استيقظ)! جاري التحديث التلقائي...");
       orderRefreshCounter.value++;
       _loadCompetitionSummary();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(_realtime.suspend());
     }
   }
 
@@ -4480,8 +4510,19 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
             Icon(_healthIsReady ? Icons.check_circle : Icons.wifi_off,
                 color: _healthIsReady ? Colors.green : Colors.deepOrange, size: 20),
             const SizedBox(width: 8),
-            Expanded(child: Text(_healthStatus,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+            Expanded(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(_healthStatus,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                ValueListenableBuilder<String>(
+                  valueListenable: BeyteiDeliveryRealtimeSession.connectionStatus,
+                  builder: (_, state, __) => Text(state,
+                      style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                ),
+              ],
+            )),
             IconButton(
               tooltip: 'إعادة فحص الاتصال',
               onPressed: _refreshDriverHealth,
