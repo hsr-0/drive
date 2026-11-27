@@ -4354,6 +4354,12 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
     final res = await ApiService.getDriverConnectionHealth(widget.authResult.token);
     if (!mounted) return;
     final status = res['status'] is Map ? res['status'] as Map : <String, dynamic>{};
+    AuthorizationStatus? permission;
+    try {
+      final settings = await FirebaseMessaging.instance.getNotificationSettings();
+      permission = settings.authorizationStatus;
+    } catch (_) {}
+    if (!mounted) return;
     final serverConnected = res['success'] == true;
     final ready = serverConnected && status['eligible_by_basic_dispatch_rules'] == true;
     String label;
@@ -4367,6 +4373,12 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
       label = 'رصيد النقاط غير كافٍ';
     } else if (status['fcm_token_registered'] != true) {
       label = 'توكن إشعارات Firebase غير مسجل';
+    } else if (permission == AuthorizationStatus.denied) {
+      label = 'إشعارات الهاتف محظورة؛ فعّلها من إعدادات الجهاز';
+    } else if (permission == AuthorizationStatus.notDetermined) {
+      label = 'يجب السماح بإشعارات بيتي من الهاتف';
+    } else if (permission == AuthorizationStatus.provisional) {
+      label = 'الإشعارات مؤقتة وقد تكون بلا صوت؛ فعّل الإذن الكامل';
     } else if (status['busy'] == true) {
       label = 'السائق مشغول حالياً';
     } else if (status['batch_accept_allowed'] == false) {
