@@ -368,6 +368,8 @@ String detailedTime(DateTime input) {
 // =============================================================================
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 final ValueNotifier<int> orderRefreshCounter = ValueNotifier(0);
+// Used only to avoid misleading "time expired" alerts when no offer was shown.
+final Set<String> visibleAvailableOfferIds = <String>{};
 
 // BEYTEI_REALTIME_V1: authenticated Pusher protocol over native WSS.
 // Separate from the taxi Pusher singleton; Firebase remains the fallback.
@@ -1158,8 +1160,10 @@ class NotificationService {
 
       final isOffer = data['type'] == 'new_delivery' ||
           data['type'] == 'urgent_delivery';
-      final playAlert = !isOffer ||
-          _reserveOfferSound((data['order_id'] ?? '').toString());
+      final silentExpiry = data['type'] == 'request_expired_for_driver' &&
+          !visibleAvailableOfferIds.contains((data['order_id'] ?? '').toString());
+      final playAlert = !silentExpiry && (!isOffer ||
+          _reserveOfferSound((data['order_id'] ?? '').toString()));
       // إظهار الإشعار المحلي فوراً مع منع تكرار صوت WebSocket وFCM
       String title = notification?.title ?? data['title'] ?? "🔔 تنبيه جديد!";
       String body = notification?.body ?? data['body'] ?? "يوجد تحديث في التطبيق.";
@@ -1208,13 +1212,13 @@ class NotificationService {
 
       // 1. إذا انتهى وقت الطلب وانتقل لسائق آخر
       if (data['type'] == 'request_expired_for_driver') {
-        print("⏳ [EXPIRED] انتهى وقت الطلب لهذا السائق. جاري تحديث الواجهة...");
-
-        // أ) إجبار الواجهة على إعادة جلب الطلبات (سيختفي الطلب المنتهي تلقائياً)
+        print("⏳ [EXPIRED] انتهى وقت العرض السابق. جاري مزامنة الطلبات...");
+        final wasVisible = visibleAvailableOfferIds.contains(
+            (data['order_id'] ?? '').toString());
         orderRefreshCounter.value++;
 
-        // ب) إ رسالة توضيحية للسائق (فقط إذا كان التطبيق مفتوحاً)
-        if (navigatorKey.currentState?.overlay?.context != null) {
+        // No "your time ended" popup when the driver never saw that order.
+        if (wasVisible && navigatorKey.currentState?.overlay?.context != null) {
           ScaffoldMessenger.of(navigatorKey.currentState!.overlay!.context).showSnackBar(
             SnackBar(
               content: const Row(
@@ -4401,6 +4405,7 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
     _liveUiTimer?.cancel();
     _healthTimer?.cancel();
     _offerSyncTimer?.cancel();
+    visibleAvailableOfferIds.clear();
     orderRefreshCounter.removeListener(_handleNotification);
     BalanceManager.balanceNotifier.removeListener(_onBalanceChange);
     super.dispose();
@@ -4461,6 +4466,9 @@ class _DriverAvailableDeliveriesV3ScreenState extends State<DriverAvailableDeliv
 
         setState(() {
           _ordersList = List.from(newOrders);
+          visibleAvailableOfferIds
+            ..clear()
+            ..addAll(newOrders.map((o) => o['id'].toString()));
           _isLoading = false;
           _isFirstLoad = false;
         });
