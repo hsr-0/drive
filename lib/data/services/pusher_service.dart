@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:http/http.dart' as http;
 import 'package:get/get.dart';
 import 'package:ovoride_driver/core/helper/string_format_helper.dart';
 import 'package:ovoride_driver/core/utils/method.dart';
@@ -15,10 +19,71 @@ class PusherManager {
   final PusherChannelsFlutter pusher = PusherChannelsFlutter.getInstance();
   final List<void Function(PusherEvent)> _listeners = [];
 
+  WebSocket? _socket;
+  String? _privateAccount;
+  int _session = 0;
+
+  void _ensureTaxiChannel(String channel) {
+    final id = RegExp(r'^private-rider-(?:driver|rider|user)-(\d+)$').firstMatch(channel)?.group(1);
+    if (id == null) return;
+    final account = 'private-rider-driver-$id';
+    if (_privateAccount == account) return;
+    _privateAccount = account;
+    _socket?.close();
+    unawaited(_listenTaxi(account, ++_session));
+  }
+
+  Future<void> _listenTaxi(String channel, int session) async {
+    const base = '${UrlContainer.baseUrl}driver/driver';
+    while (session == _session && _listeners.isNotEmpty) {
+      WebSocket? socket;
+      try {
+        apiClient.initToken();
+        if (apiClient.token.isEmpty) break;
+        final headers = {'Authorization': '${apiClient.tokenType} ${apiClient.token}', 'Accept': 'application/json'};
+        final config = await http.get(Uri.parse('$base/realtime-config'), headers: headers).timeout(const Duration(seconds: 8));
+        if (config.statusCode != 200) break;
+        final settings = jsonDecode(config.body)['data'];
+        if (settings?['enabled'] != true || settings['tls'] != true || session != _session) break;
+        final uri = Uri(scheme: 'wss', host: settings['host'], port: settings['port'], pathSegments: ['app', settings['key']],
+          queryParameters: {'protocol':'7','client':'beytei','version':'2'});
+        socket = await WebSocket.connect(uri.toString()).timeout(const Duration(seconds: 10));
+        if (session != _session) break;
+        _socket = socket;
+        socket.pingInterval = const Duration(seconds: 30);
+        await for (final raw in socket) {
+          if (session != _session) break;
+          final event = jsonDecode(raw as String);
+          final name = event['event'];
+          if (name == 'pusher:connection_established') {
+            final socketId = jsonDecode(event['data'])['socket_id'];
+            final auth = await http.post(Uri.parse('$base/reverb/auth'), headers: headers,
+              body: {'channel_name': channel, 'socket_id': socketId.toString()}).timeout(const Duration(seconds: 8));
+            if (auth.statusCode != 200 || session != _session) break;
+            socket.add(jsonEncode({'event':'pusher:subscribe','data':{'channel':channel,'auth':jsonDecode(auth.body)['auth']}}));
+          } else if (name == 'pusher:ping') {
+            socket.add(jsonEncode({'event':'pusher:pong','data':{}}));
+          } else if (event['channel'] == channel && name is String && !name.startsWith('pusher')) {
+            final payload = event['data'];
+            _dispatchEvent(PusherEvent(channelName: channel, eventName: name, data: payload is String ? payload : jsonEncode(payload)));
+          }
+        }
+      } catch (_) {
+        // Firebase and the existing ride refresh stay available between connections.
+      } finally {
+        await socket?.close();
+        if (identical(socket, _socket)) _socket = null;
+      }
+      if (session == _session) await Future<void>.delayed(const Duration(seconds: 5));
+    }
+    if (session == _session) _privateAccount = null;
+  }
+
   bool _isConnecting = false;
   String _channelName = "";
 
   Future<void> init(String channelName) async {
+    _ensureTaxiChannel(channelName);
     if (_isConnecting) return;
     _isConnecting = true;
     _channelName = channelName;
@@ -100,7 +165,15 @@ class PusherManager {
     }
   }
 
+  String? _lastEvent;
+  DateTime? _lastEventAt;
+
   void _dispatchEvent(PusherEvent event) {
+    final signature = '${event.channelName}:${event.eventName}:${event.data}';
+    final now = DateTime.now();
+    if (_lastEvent == signature && _lastEventAt != null && now.difference(_lastEventAt!).inSeconds < 2) return;
+    _lastEvent = signature;
+    _lastEventAt = now;
     for (var listener in _listeners) {
       listener(event);
     }
@@ -112,11 +185,17 @@ class PusherManager {
 
   void removeListener(void Function(PusherEvent) listener) {
     _listeners.remove(listener);
+    if (_listeners.isEmpty) {
+      ++_session;
+      _privateAccount = null;
+      _socket?.close();
+    }
   }
 
   bool isConnected() => pusher.connectionState.toLowerCase() == 'connected';
 
   Future<void> checkAndInitIfNeeded(String channelName) async {
+    _ensureTaxiChannel(channelName);
     if (_isConnecting) return;
 
     if (!isConnected()) {
