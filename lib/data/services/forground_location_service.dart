@@ -13,6 +13,9 @@ class ForgroundLocationService extends TaskHandler {
   ForgroundLocationService();
 
   StreamSubscription<Position>? _positionStream;
+  DateTime? _lastSent;
+  bool _sending = false;
+  bool _ready = false;
   late DashBoardRepo dashBoardRepo;
   late SharedPreferences _sharedPreferences;
 
@@ -23,6 +26,7 @@ class ForgroundLocationService extends TaskHandler {
       ApiClient apiClient = ApiClient(sharedPreferences: _sharedPreferences);
       dashBoardRepo = DashBoardRepo(apiClient: apiClient);
 
+      _ready = true;
       _positionStream = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.best,
@@ -33,6 +37,7 @@ class ForgroundLocationService extends TaskHandler {
           final double lat = location.latitude;
           final double lon = location.longitude;
 
+          await _sharedPreferences.reload();
           final isOnline = dashBoardRepo.apiClient.getUserOnlineStatus();
           final isLoggedIn = dashBoardRepo.apiClient.isLoggedIn();
 
@@ -66,6 +71,8 @@ class ForgroundLocationService extends TaskHandler {
     required double long,
     required String rideId
   }) async {
+    if (_sending || !_ready) return;
+    _sending = true;
     try {
       var response = await dashBoardRepo.updateLiveLocation(
         lat: "$lat",
@@ -74,6 +81,7 @@ class ForgroundLocationService extends TaskHandler {
       );
 
       if (response.statusCode == 200) {
+        _lastSent = DateTime.now();
         printX("✅ [SYSTEM] تم حفظ الموقع وبثه بنجاح (MySQL + Reverb)");
       } else {
         printE("⚠️ [SYSTEM] فشل التحديث. كود الرد: ${response.statusCode}");
@@ -81,15 +89,28 @@ class ForgroundLocationService extends TaskHandler {
       }
     } catch (e) {
       printE("❌ [SYSTEM] خطأ اتصال: $e");
+    } finally {
+      _sending = false;
     }
   }
 
   @override
-  void onRepeatEvent(DateTime timestamp) async {}
+  void onRepeatEvent(DateTime timestamp) async {
+    if (!_ready || _sending || (_lastSent != null && timestamp.difference(_lastSent!).inSeconds < 45)) return;
+    try {
+      await _sharedPreferences.reload();
+      if (!dashBoardRepo.apiClient.getUserOnlineStatus() || !dashBoardRepo.apiClient.isLoggedIn()) return;
+      final pos = await Geolocator.getCurrentPosition(timeLimit: const Duration(seconds: 8));
+      if (!_ready || _sending || (_lastSent != null && DateTime.now().difference(_lastSent!).inSeconds < 45)) return;
+      await sendLocationToUnifiedSystem(lat: pos.latitude, long: pos.longitude,
+        rideId: _sharedPreferences.getString('current_ride_id') ?? '');
+    } catch (_) {}
+  }
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
-    _positionStream?.cancel();
+    _ready = false;
+    await _positionStream?.cancel();
     _positionStream = null;
   }
 
