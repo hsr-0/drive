@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:ovoride_driver/core/route/route.dart';
@@ -30,7 +31,9 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  Timer? _offerRefresh;
+
   double appBarSize = 90.0;
 
   ScrollController scrollController = ScrollController();
@@ -45,11 +48,31 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _offerRefresh = Timer.periodic(const Duration(seconds: 12), (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        Get.find<DashBoardController>().reconcileVisibleOffers();
+      }
+    });
 
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
       Get.find<DashBoardController>().initialData(shouldLoad: true);
       scrollController.addListener(scrollListener);
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) Get.find<DashBoardController>().reconcileVisibleOffers();
+  }
+
+  @override
+  void dispose() {
+    _offerRefresh?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    scrollController.dispose();
+    super.dispose();
   }
 
   @override

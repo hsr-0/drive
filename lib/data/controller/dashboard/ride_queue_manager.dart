@@ -1,3 +1,4 @@
+import 'package:toastification/toastification.dart';
 import 'dart:collection';
 
 import 'package:get/get.dart';
@@ -11,54 +12,63 @@ class RideQueueManager extends GetxController {
   final Queue<RideQueueItem> _rideQueue = Queue<RideQueueItem>();
 
   // Flag to check if a dialog is currently showing
-  bool _isDialogShowing = false;
+  ToastificationItem? _toast;
+  RideQueueItem? _showing;
+
+  void withdraw(String id) {
+    _rideQueue.removeWhere((item) => item.ride.id == id);
+    final item = _showing;
+    if (item == null || item.ride.id != id) return;
+    final toast = _toast;
+    _onDialogDismissed(item);
+    if (toast != null) toastification.dismissById(toast.id);
+  }
 
   // Add ride to queue
   void addRideToQueue(RideQueueItem item) {
+    if (item.dashboardController.isWithdrawn(item.ride.id) ||
+        _rideQueue.any((queued) => queued.ride.id == item.ride.id)) return;
     _rideQueue.add(item);
     printX("Ride added to queue id: ${item.ride.id} . Queue size: ${_rideQueue.length} ");
 
     // If no dialog is showing, show the next one
-    if (!_isDialogShowing) {
+    if (_showing == null) {
       _showNextRide();
     }
   }
 
   // Show next ride from queue
   void _showNextRide() {
-    if (_rideQueue.isEmpty || _isDialogShowing) {
+    if (_rideQueue.isEmpty || _showing != null) {
       return;
     }
 
-    _isDialogShowing = true;
     final rideItem = _rideQueue.first;
 
-    CustomNewRideDialog.newRide(
+    _showing = rideItem;
+    _toast = CustomNewRideDialog.newRide(
       ride: rideItem.ride,
       currency: rideItem.currency,
       currencySym: rideItem.currencySym,
       dashboardController: rideItem.dashboardController,
       onBidClick: () async {
-        _onDialogDismissed();
+        _onDialogDismissed(rideItem);
       },
       onCancel: () {
-        _onDialogDismissed();
+        _onDialogDismissed(rideItem);
       },
       onDispose: () {
-        _onDialogDismissed();
+        _onDialogDismissed(rideItem);
       },
     );
   }
 
   // Handle dialog dismissal
-  void _onDialogDismissed() {
-    // Remove the current ride from queue
-    if (_rideQueue.isNotEmpty) {
-      _rideQueue.removeFirst();
-      printX("Ride removed from queue. Remaining: ${_rideQueue.length}");
-    }
-
-    _isDialogShowing = false;
+  void _onDialogDismissed(RideQueueItem item) {
+    if (!identical(_showing, item)) return;
+    _rideQueue.remove(item);
+    _showing = null;
+    _toast = null;
 
     // Show next ride after 2 seconds if queue is not empty
     if (_rideQueue.isNotEmpty) {

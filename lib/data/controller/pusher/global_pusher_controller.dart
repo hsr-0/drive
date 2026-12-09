@@ -43,12 +43,21 @@ class GlobalPusherController extends GetxController {
 
       final eventName = event.eventName.toLowerCase();
 
+      if (eventName == 'ride_unavailable') {
+        final data = jsonDecode(event.data);
+        final id = data['data']?['ride_id']?.toString();
+        if (id == null) return;
+        dashBoardController.withdrawRide(id);
+        if (Get.isRegistered<RideQueueManager>()) Get.find<RideQueueManager>().withdraw(id);
+        return;
+      }
       //Dashbaod New Ride Popup and Rides Management
       if (eventName == "new_ride" && !isRideDetailsPage()) {
-        AudioUtils.playAudio(apiClient.getNotificationAudio());
         PusherResponseModel model = PusherResponseModel.fromJson(
           jsonDecode(event.data),
         );
+        if (dashBoardController.isWithdrawn(model.data?.ride?.id)) return;
+        AudioUtils.playAudio(apiClient.getNotificationAudio());
         final modifyData = PusherResponseModel(
           eventName: eventName,
           channelName: event.channelName,

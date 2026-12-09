@@ -31,7 +31,16 @@ class _OfferBidBottomSheetState extends State<OfferBidBottomSheet> {
   @override
   Widget build(BuildContext context) {
     return GetBuilder<DashBoardController>(
-      builder: (controller) => Container(
+      builder: (controller) {
+        if (controller.isWithdrawn(widget.ride.id) ||
+            !controller.rideList.any((item) => item.id == widget.ride.id)) {
+          final route = ModalRoute.of(context);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && route != null && route.isActive) route.navigator?.removeRoute(route);
+          });
+          return const SizedBox.shrink();
+        }
+        return Container(
         color: MyColor.colorWhite,
         child: SafeArea(
           child: Column(
@@ -206,7 +215,8 @@ class _OfferBidBottomSheetState extends State<OfferBidBottomSheet> {
             ],
           ),
         ),
-      ),
+      );
+      },
     );
   }
 }

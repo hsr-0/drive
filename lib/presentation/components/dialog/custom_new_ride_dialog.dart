@@ -22,7 +22,7 @@ import '../buttons/rounded_button.dart';
 import '../divider/custom_spacer.dart';
 
 class CustomNewRideDialog {
-  static void newRide({
+  static ToastificationItem newRide({
     required RideModel ride,
     required String currency,
     required String currencySym,
@@ -32,7 +32,7 @@ class CustomNewRideDialog {
     VoidCallback? onDispose,
     int duration = 120,
   }) {
-    toastification.showCustom(
+    return toastification.showCustom(
       context: Get.context,
       autoCloseDuration: Duration(seconds: duration),
       alignment: Alignment.bottomCenter,

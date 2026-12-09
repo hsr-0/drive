@@ -1,3 +1,4 @@
+import 'ride_queue_manager.dart';
 import 'package:get/get.dart';
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
@@ -153,6 +154,17 @@ class DashBoardController extends GetxController {
     ].where((part) => part.isNotEmpty).join(', ');
   }
 
+  final Map<String, DateTime> _withdrawn = {};
+  bool isWithdrawn(String? id) => _withdrawn.containsKey(id);
+
+  void withdrawRide(String id) {
+    _withdrawn.removeWhere((_, time) => DateTime.now().difference(time).inHours >= 1);
+    _withdrawn[id] = DateTime.now();
+    rideList.removeWhere((r) => r.id == id);
+    pendingRidesList.removeWhere((r) => r.id == id);
+    update();
+  }
+
   List<RideModel> rideList = [];
   List<RideModel> pendingRidesList = [];
   RideModel? runningRide;
@@ -179,9 +191,9 @@ class DashBoardController extends GetxController {
           if (page == 1) {
             rideList.clear();
           }
-          rideList.addAll(model.data?.ride?.data ?? []);
+          rideList.addAll((model.data?.ride?.data ?? <RideModel>[]).where((r) => !isWithdrawn(r.id)));
 
-          pendingRidesList = model.data?.pendingRides ?? [];
+          pendingRidesList = (model.data?.pendingRides ?? <RideModel>[]).where((r) => !isWithdrawn(r.id)).toList();
 
           isDriverVerified = model.data?.driverInfo?.dv == "1" ? true : false;
           isVehicleVerified = model.data?.driverInfo?.vv == "1" ? true : false;
@@ -218,6 +230,34 @@ class DashBoardController extends GetxController {
     }
   }
 
+  bool _checkingOffers = false;
+  Future<void> reconcileVisibleOffers() async {
+    if (_checkingOffers || isLoading || rideList.isEmpty) return;
+    final visible = rideList.map((ride) => ride.id).whereType<String>().toSet();
+    _checkingOffers = true;
+    try {
+      final response = await repo.getDashboardData(page: '1');
+      if (response.statusCode != 200) return;
+      final snapshot = DashBoardRideResponseModel.fromJson(response.responseJson);
+      final page = snapshot.data?.ride;
+      if (snapshot.status != MyStrings.success || page == null || page.data == null ||
+          (page.nextPageUrl?.isNotEmpty == true && page.nextPageUrl != 'null')) return;
+      final available = page.data!.map((ride) => ride.id).toSet();
+      for (final id in visible.difference(available.whereType<String>().toSet())) {
+        // A missing offer can be reissued at a new fare. Remove this presentation
+        // only; terminal withdrawal events are handled separately.
+        rideList.removeWhere((ride) => ride.id == id);
+        pendingRidesList.removeWhere((ride) => ride.id == id);
+        if (Get.isRegistered<RideQueueManager>()) Get.find<RideQueueManager>().withdraw(id);
+      }
+      update();
+    } catch (e) {
+      printE(e);
+    } finally {
+      _checkingOffers = false;
+    }
+  }
+
   bool hasNext() {
     return nextPageUrl != null && nextPageUrl!.isNotEmpty && nextPageUrl != 'null' ? true : false;
   }
@@ -228,6 +268,7 @@ class DashBoardController extends GetxController {
         String? amount,
         VoidCallback? onActon,
       }) async {
+    if (isWithdrawn(rideId) || isSendBidLoading) return;
     isSendBidLoading = true;
     update();
 
@@ -241,6 +282,7 @@ class DashBoardController extends GetxController {
           (responseModel.responseJson),
         );
 
+        if (responseModel.responseJson['remark'] == 'taken') withdrawRide(rideId);
         if (model.status == "success") {
           if (onActon != null) {
             onActon();
