@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:ovoride_driver/core/route/route.dart';
@@ -33,6 +34,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Timer? _offerRefresh;
+  StreamSubscription<RemoteMessage>? _foregroundOffers;
 
   double appBarSize = 90.0;
 
@@ -49,7 +51,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _offerRefresh = Timer.periodic(const Duration(seconds: 12), (_) {
+    _foregroundOffers = FirebaseMessaging.onMessage.listen((message) {
+      if (message.data['type'] == 'ride_request' && mounted) {
+        Get.find<DashBoardController>().reconcileVisibleOffers();
+      }
+    });
+    _offerRefresh = Timer.periodic(const Duration(seconds: 5), (_) {
       if (mounted && ModalRoute.of(context)?.isCurrent == true &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
         Get.find<DashBoardController>().reconcileVisibleOffers();
@@ -69,6 +76,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _foregroundOffers?.cancel();
     _offerRefresh?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     scrollController.dispose();

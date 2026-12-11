@@ -52,6 +52,7 @@ class GlobalPusherController extends GetxController {
         return;
       }
       //Dashbaod New Ride Popup and Rides Management
+      if (eventName == "new_ride") dashBoardController.reconcileVisibleOffers();
       if (eventName == "new_ride" && !isRideDetailsPage()) {
         PusherResponseModel model = PusherResponseModel.fromJson(
           jsonDecode(event.data),
@@ -80,7 +81,6 @@ class GlobalPusherController extends GetxController {
             dashboardController: dashBoardController,
           ),
         );
-        dashBoardController.initialData(shouldLoad: false);
       }
       //Check Customer reject my bid
       if (eventName == "bid_reject" && !isRideDetailsPage()) {

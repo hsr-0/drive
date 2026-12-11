@@ -106,13 +106,15 @@ class RideDetailsController extends GetxController {
 
   bool isStartBtnLoading = false;
   bool isRideStart = false;
-  Future<void> startRide(String rideId) async {
+  Future<bool> startRide(String rideId) async {
+    if (isStartBtnLoading) return false;
+    var started = false;
     isStartBtnLoading = true;
     update();
 
     try {
       ResponseModel responseModel = await repo.startRide(
-        id: ride.id ?? '-1',
+        id: rideId,
         otp: otpController.text,
       );
       if (responseModel.statusCode == 200) {
@@ -120,6 +122,7 @@ class RideDetailsController extends GetxController {
           (responseModel.responseJson),
         );
         if (model.status == MyStrings.success) {
+          started = true;
           isRideStart = true;
           CustomSnackBar.success(
             successList: model.message ?? [MyStrings.success],
@@ -138,8 +141,9 @@ class RideDetailsController extends GetxController {
       printX(e);
     }
     isStartBtnLoading = false;
-    otpController.text = '';
+    if (started) otpController.clear();
     update();
+    return started;
   }
 
   bool isEndBtnLoading = false;

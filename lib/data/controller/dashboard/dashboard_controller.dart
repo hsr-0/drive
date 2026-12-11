@@ -232,7 +232,7 @@ class DashBoardController extends GetxController {
 
   bool _checkingOffers = false;
   Future<void> reconcileVisibleOffers() async {
-    if (_checkingOffers || isLoading || rideList.isEmpty) return;
+    if (_checkingOffers || isLoading) return;
     final visible = rideList.map((ride) => ride.id).whereType<String>().toSet();
     _checkingOffers = true;
     try {
@@ -240,8 +240,14 @@ class DashBoardController extends GetxController {
       if (response.statusCode != 200) return;
       final snapshot = DashBoardRideResponseModel.fromJson(response.responseJson);
       final page = snapshot.data?.ride;
-      if (snapshot.status != MyStrings.success || page == null || page.data == null ||
-          (page.nextPageUrl?.isNotEmpty == true && page.nextPageUrl != 'null')) return;
+      if (snapshot.status != MyStrings.success || page?.data == null) return;
+      final ids = rideList.map((r) => r.id).toSet();
+      final incoming = page!.data!.where((r) => r.id != null && !isWithdrawn(r.id) && ids.add(r.id));
+      rideList.insertAll(0, incoming.toList());
+      if (page.nextPageUrl?.isNotEmpty == true && page.nextPageUrl != 'null') {
+        update();
+        return;
+      }
       final available = page.data!.map((ride) => ride.id).toSet();
       for (final id in visible.difference(available.whereType<String>().toSet())) {
         // A missing offer can be reissued at a new fare. Remove this presentation
