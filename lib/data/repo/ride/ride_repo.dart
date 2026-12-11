@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:geolocator/geolocator.dart';
 import 'package:ovoride_driver/core/helper/string_format_helper.dart';
 import 'package:ovoride_driver/core/utils/method.dart';
@@ -111,12 +112,34 @@ class RideRepo {
 
   Future<ResponseModel> endRide({required String id}) async {
     String url = "${UrlContainer.baseUrl}${UrlContainer.endRides}/$id";
-    Position position = await MyUtils.getCurrentLocationPosition();
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      throw LocationServiceDisabledException();
+    }
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission != LocationPermission.always &&
+        permission != LocationPermission.whileInUse) {
+      throw EndRideLocationError(permission == LocationPermission.deniedForever
+          ? 'اسمح لتطبيق السائق باستخدام الموقع من إعدادات الهاتف، ثم أعد المحاولة.'
+          : 'يحتاج إنهاء الرحلة إلى إذن الموقع. اسمح به ثم أعد المحاولة.');
+    }
+    final Position position;
+    try {
+      position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 12),
+        ),
+      );
+    } on TimeoutException {
+      throw const EndRideLocationError('تعذّر تحديد موقعك خلال 12 ثانية. تأكد من إشارة GPS ثم أعد المحاولة.');
+    }
     Map<String, String> params = {
       'latitude': position.latitude.toString(),
       'longitude': position.longitude.toString(),
     };
-    printX(params);
     ResponseModel responseModel = await apiClient.request(
       url,
       Method.postMethod,
@@ -194,4 +217,9 @@ class RideRepo {
     );
     return responseModel;
   }
+}
+
+class EndRideLocationError implements Exception {
+  final String message;
+  const EndRideLocationError(this.message);
 }

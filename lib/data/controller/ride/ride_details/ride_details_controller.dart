@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
@@ -144,6 +145,7 @@ class RideDetailsController extends GetxController {
   bool isEndBtnLoading = false;
 
   Future<void> endRide(String rideId) async {
+    if (isEndBtnLoading) return;
     isEndBtnLoading = true;
     update();
     try {
@@ -153,8 +155,7 @@ class RideDetailsController extends GetxController {
           (responseModel.responseJson),
         );
         if (model.status == MyStrings.success) {
-          getRideDetails(rideId, shouldLoading: false);
-          update();
+          await getRideDetails(rideId, shouldLoading: false);
         } else {
           CustomSnackBar.error(
             errorList: model.message ?? [MyStrings.somethingWentWrong],
@@ -163,11 +164,21 @@ class RideDetailsController extends GetxController {
       } else {
         CustomSnackBar.error(errorList: [responseModel.message]);
       }
-    } catch (e) {
-      printX(e);
+    } on EndRideLocationError catch (error) {
+      CustomSnackBar.error(errorList: [error.message]);
+    } on LocationServiceDisabledException {
+      CustomSnackBar.error(errorList: ['الموقع مطفأ. شغّل خدمة الموقع ثم اضغط إنهاء الرحلة.']);
+    } on PermissionDeniedException {
+      CustomSnackBar.error(errorList: ['تعذّر الحصول على إذن الموقع. تحقق من صلاحية تطبيق السائق في الإعدادات.']);
+    } on TimeoutException {
+      CustomSnackBar.error(errorList: ['انتهت مهلة الانتظار. تحقق من الموقع والاتصال وحدّث تفاصيل الرحلة.']);
+    } catch (error) {
+      printX(error);
+      CustomSnackBar.error(errorList: ['تعذّر تأكيد إنهاء الرحلة. حدّث تفاصيلها وتحقق من الموقع والاتصال.']);
+    } finally {
+      isEndBtnLoading = false;
+      update();
     }
-    isEndBtnLoading = false;
-    update();
   }
 
   TextEditingController cancelReasonController = TextEditingController();
